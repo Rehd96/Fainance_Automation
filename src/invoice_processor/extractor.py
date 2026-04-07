@@ -51,9 +51,8 @@ def extract_invoice_data(raw_text: str, client: anthropic.Anthropic) -> InvoiceD
     Returns an InvoiceData dataclass populated with whatever was found.
     """
     response = client.messages.create(
-        model="claude-opus-4-6",
+        model="claude-haiku-4-5-20251001",
         max_tokens=1024,
-        thinking={"type": "adaptive"},
         system=EXTRACTION_SYSTEM_PROMPT,
         messages=[
             {
