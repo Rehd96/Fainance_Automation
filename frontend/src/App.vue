@@ -7,8 +7,10 @@
         <span class="font-semibold text-slate-100 tracking-tight">Fainance Automation</span>
       </div>
       <div class="flex items-center gap-1">
-        <RouterLink to="/dashboard" class="nav-link">Dashboard</RouterLink>
-        <RouterLink to="/operator"  class="nav-link">Operator</RouterLink>
+        <RouterLink to="/"             class="nav-link">Upload</RouterLink>
+        <RouterLink to="/dashboard"    class="nav-link">Dashboard</RouterLink>
+        <RouterLink to="/operator"     class="nav-link">Operator</RouterLink>
+        <RouterLink to="/transactions" class="nav-link">Transactions</RouterLink>
       </div>
       <div class="flex items-center gap-2 text-xs text-muted">
         <span class="live-dot w-2 h-2 rounded-full bg-green-400 inline-block"></span>

@@ -9,6 +9,9 @@ import sys
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
 
 
+DISABLE_GENERATOR = os.getenv("DISABLE_GENERATOR", "false").lower() == "true"
+
+
 async def main() -> None:
     # Import here so module-level prints happen after startup banner
     from workers.generator import run as generator
@@ -21,17 +24,20 @@ async def main() -> None:
     print("=" * 50)
     print("  Fainance Automation — Producer")
     print(f"  Kafka: {BOOTSTRAP}")
+    print(f"  Generator: {'DISABLED' if DISABLE_GENERATOR else 'enabled'}")
     print("=" * 50)
 
-    await asyncio.gather(
-        generator(BOOTSTRAP),
+    workers = [
         parser(BOOTSTRAP),
         enricher(BOOTSTRAP),
         validator(BOOTSTRAP),
         matcher(BOOTSTRAP),
         router(BOOTSTRAP),
-        return_exceptions=True,
-    )
+    ]
+    if not DISABLE_GENERATOR:
+        workers.append(generator(BOOTSTRAP))
+
+    await asyncio.gather(*workers, return_exceptions=True)
 
 
 if __name__ == "__main__":

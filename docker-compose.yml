@@ -8,6 +8,7 @@ volumes:
   kafka_data:
   zookeeper_data:
   redis_data:
+  uploads_data:
 
 services:
 
@@ -105,6 +106,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       INVOICE_RATE_SECONDS: ${INVOICE_RATE_SECONDS:-3}
       UNREADABLE_RATE: ${UNREADABLE_RATE:-0.20}
+      REDIS_URL: redis://redis:6379
+      DISABLE_GENERATOR: ${DISABLE_GENERATOR:-true}
     restart: unless-stopped
 
   # ── Consumer layer (Node.js) ──────────────────────────────────────
@@ -123,6 +126,10 @@ services:
       REDIS_URL: redis://redis:6379
       PORT: 3000
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      UPLOADS_DIR: /uploads
+    volumes:
+      - uploads_data:/uploads
     restart: unless-stopped
 
   # ── Frontend (Vue.js via Nginx) ───────────────────────────────────

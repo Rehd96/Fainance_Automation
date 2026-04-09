@@ -1,21 +1,24 @@
 """
 Worker 5 — Transaction Matcher
 Consumes invoices.validated → produces invoices.matched.
-Skips matching for invalid invoices (they'll be rejected by the router).
+Reads the transaction ledger from Redis so it reflects live edits.
 """
 import asyncio
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from redis.asyncio import Redis
 
-from shared.mock_transactions import TRANSACTIONS
 from shared.models import InvoiceEnvelope, MatchResult, Stage
 
-DATE_WINDOW  = 14   # days
-AMOUNT_TOL   = 0.05 # 5%
-NAME_MIN_SIM = 0.35
+DATE_WINDOW  = 14    # days
+AMOUNT_TOL   = 0.05  # 5 %
+REDIS_URL    = os.getenv("REDIS_URL", "redis://redis:6379")
 
+
+# ── Fuzzy helpers ──────────────────────────────────────────────────────────────
 
 def _jaccard(a: str, b: str) -> float:
     wa, wb = set(a.lower().split()), set(b.lower().split())
@@ -37,8 +40,24 @@ def _amount_score(inv_amount: float, txn_amount: float) -> float:
     return 0.0
 
 
+# ── Redis fetch ────────────────────────────────────────────────────────────────
+
+async def _fetch_transactions(redis: Redis) -> list[dict]:
+    ids = await redis.smembers("transactions:ids")
+    if not ids:
+        return []
+    pipe = redis.pipeline()
+    for tid in ids:
+        pipe.get(f"transaction:{tid.decode() if isinstance(tid, bytes) else tid}")
+    results = await pipe.execute()
+    return [json.loads(r) for r in results if r]
+
+
+# ── Matching logic ─────────────────────────────────────────────────────────────
+
 def match(inv_amount: float, inv_currency: str,
-          inv_date_str: str, supplier: str) -> MatchResult:
+          inv_date_str: str, supplier: str,
+          transactions: list[dict]) -> MatchResult:
     try:
         inv_date = date.fromisoformat(inv_date_str)
     except (ValueError, TypeError):
@@ -48,8 +67,8 @@ def match(inv_amount: float, inv_currency: str,
     window_end   = inv_date + timedelta(days=DATE_WINDOW)
 
     candidates = [
-        t for t in TRANSACTIONS
-        if t["currency"] == inv_currency
+        t for t in transactions
+        if t.get("currency") == inv_currency
         and window_start <= date.fromisoformat(t["date"]) <= window_end
     ]
     if not candidates:
@@ -58,12 +77,12 @@ def match(inv_amount: float, inv_currency: str,
     scored = sorted(
         candidates,
         key=lambda t: 0.65 * _amount_score(inv_amount, t["amount"])
-                    + 0.35 * _jaccard(supplier or "", t["supplier"]),
+                    + 0.35 * _jaccard(supplier or "", t.get("supplier", "")),
         reverse=True,
     )
     best  = scored[0]
-    score = 0.65 * _amount_score(inv_amount, best["amount"]) \
-          + 0.35 * _jaccard(supplier or "", best["supplier"])
+    score = (0.65 * _amount_score(inv_amount, best["amount"])
+           + 0.35 * _jaccard(supplier or "", best.get("supplier", "")))
 
     if score < 0.50:
         return MatchResult(matched=False, confidence=score)
@@ -77,7 +96,11 @@ def match(inv_amount: float, inv_currency: str,
     )
 
 
+# ── Worker entry point ─────────────────────────────────────────────────────────
+
 async def run(bootstrap_servers: str) -> None:
+    redis = Redis.from_url(REDIS_URL, decode_responses=False)
+
     consumer = AIOKafkaConsumer(
         "invoices.validated",
         bootstrap_servers  = bootstrap_servers,
@@ -91,7 +114,7 @@ async def run(bootstrap_servers: str) -> None:
     )
     await consumer.start()
     await producer.start()
-    print("[matcher] started")
+    print("[matcher] started — reading transactions from Redis")
 
     try:
         async for msg in consumer:
@@ -99,11 +122,13 @@ async def run(bootstrap_servers: str) -> None:
 
             if env.validation and env.validation.is_valid and env.payload:
                 p = env.payload
+                transactions = await _fetch_transactions(redis)
                 env.match = match(
                     inv_amount   = p.amount or 0,
                     inv_currency = p.currency or "",
                     inv_date_str = p.invoice_date or "",
                     supplier     = p.supplier_name or "",
+                    transactions = transactions,
                 )
             else:
                 env.match = MatchResult(matched=False)
@@ -117,3 +142,4 @@ async def run(bootstrap_servers: str) -> None:
     finally:
         await consumer.stop()
         await producer.stop()
+        await redis.aclose()

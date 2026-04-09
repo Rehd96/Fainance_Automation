@@ -67,4 +67,38 @@ async function getStats() {
   };
 }
 
-module.exports = { client, saveInvoice, getInvoice, listInvoices, incrementStats, getStats };
+// ── Transactions ──────────────────────────────────────────────────────────────
+
+async function listTransactions() {
+  const ids = await client.smembers("transactions:ids");
+  if (!ids.length) return [];
+  const pipe = client.pipeline();
+  ids.forEach((id) => pipe.get(`transaction:${id}`));
+  const results = await pipe.exec();
+  return results.map(([, v]) => (v ? JSON.parse(v) : null)).filter(Boolean)
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function saveTransaction(txn) {
+  await client.set(`transaction:${txn.id}`, JSON.stringify(txn));
+  await client.sadd("transactions:ids", txn.id);
+  return txn;
+}
+
+async function deleteTransaction(id) {
+  await client.del(`transaction:${id}`);
+  await client.srem("transactions:ids", id);
+}
+
+async function seedTransactions(transactions) {
+  const exists = await client.exists("transactions:ids");
+  if (exists) return;
+  for (const txn of transactions) await saveTransaction(txn);
+  console.log(`[redis] seeded ${transactions.length} transactions`);
+}
+
+module.exports = {
+  client,
+  saveInvoice, getInvoice, listInvoices, incrementStats, getStats,
+  listTransactions, saveTransaction, deleteTransaction, seedTransactions,
+};

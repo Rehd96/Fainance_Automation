@@ -1,113 +1,122 @@
 # Fainance Automation
 
-A real-time, event-driven invoice processing platform that automates the Accounts Payable cycle end-to-end. Invoices are ingested, parsed, validated, matched against payment transactions, and routed to a decision — all without human intervention for the majority of cases — while surfacing exceptions to operators via a live web interface.
+A real-time, event-driven invoice processing platform built for Accounts Payable automation. Users upload invoice photos directly from their device — the system OCRs the image via Claude AI, extracts structured fields, lets the user review and correct them, then runs the invoice through a full validation, matching, and routing pipeline, surfacing results live in the browser.
 
 ---
 
 ## Overview
 
-The system models a realistic AP pipeline where invoices arrive from multiple actor types (internal teams, external partners, coordinators, finance). Each invoice flows through a staged processing pipeline and receives one of three outcomes:
+Invoices arrive through a web upload portal (or from a configurable synthetic generator for demos). Each one flows through a staged pipeline and receives one of three outcomes:
 
 | Decision | Condition |
 |---|---|
-| **Approved** | Valid, matched transaction, amount within threshold, high confidence |
-| **Rejected** | Formal validation errors — returned to sender with structured feedback |
-| **Escalated** | Requires human review (high value, no transaction found, amount discrepancy, low match confidence) |
+| **Approved** | Valid fields, matched transaction, amount within threshold, high confidence |
+| **Rejected** | Formal validation errors — returned with structured feedback |
+| **Escalated** | Requires human review: high value, no matching transaction, amount discrepancy, or low match confidence |
 
-The platform targets a **Straight-Through Processing (STP) rate above 60%** and an **escalation rate below 15%**.
+Target KPIs: **STP rate > 60%** · **Escalation rate < 15%**
 
 ---
 
 ## Architecture
 
 ```
-                         ┌──────────────────────────────────────────┐
-                         │              Producer (Python)            │
-                         │                                           │
-                         │  Generator → Parser ──────────────────►  │
-                         │                  └──► AI Enricher ──►    │  invoices.*
-                         │  Validator → Matcher → Router             │ ───────────►  Kafka
-                         └──────────────────────────────────────────┘
-                                                                          │
-                                                                          ▼
-                         ┌──────────────────────────────────────────┐
-                         │              Backend (Node.js)            │
-                         │                                           │
-                         │  Kafka Consumer → Redis State Store       │
-                         │  REST API + Socket.io WebSocket push      │
-                         └──────────────────────────────────────────┘
-                                                                          │
-                                                                          ▼
-                         ┌──────────────────────────────────────────┐
-                         │              Frontend (Vue.js)            │
-                         │                                           │
-                         │  Dashboard  ·  Operator Workbench         │
-                         └──────────────────────────────────────────┘
+  Browser
+     │  upload image
+     ▼
+┌─────────────────────────────────────┐
+│          Backend  (Node.js)         │
+│                                     │
+│  POST /api/upload                   │
+│    └─ Claude Vision OCR             │
+│    └─ field extraction              │
+│                                     │
+│  POST /api/upload/confirm           │
+│    └─ publish → invoices.validated  │
+│                                     │
+│  Kafka consumer (decisions/stage)   │
+│  Redis state store                  │
+│  Socket.io WebSocket push           │
+│  REST API                           │
+└──────────────┬──────────────────────┘
+               │ Kafka topics
+               ▼
+┌─────────────────────────────────────┐
+│          Producer  (Python)         │
+│                                     │
+│  parser   → invoices.parsed         │
+│  enricher → invoices.ai_enriched    │
+│  validator→ invoices.validated      │
+│  matcher  → invoices.matched   ◄── reads transactions from Redis
+│  router   → invoices.decisions      │
+│  generator (optional, for demos)    │
+└─────────────────────────────────────┘
 ```
 
-### Processing pipeline — 6 Kafka topics
+### Kafka pipeline — 6 topics
 
 ```
 invoices.raw
-    └─► invoices.parsed        (regex parser, readable invoices)
-            └─► invoices.validated
-    └─► invoices.ai_enriched   (Claude API, unreadable/low-confidence invoices)
+    ├─► invoices.parsed        (regex parser — readable text)
+    │       └─► invoices.validated
+    └─► invoices.ai_enriched   (Claude API — unreadable/low-confidence)
             └─► invoices.validated
                     └─► invoices.matched
                             └─► invoices.decisions
 ```
 
-Each stage reads from one topic and produces to the next, enriching a single `InvoiceEnvelope` message as it advances. Earlier fields are always preserved.
+OCR uploads skip directly to `invoices.validated` (user has already reviewed the fields), so only the matcher and router run.
+
+---
+
+## User Interfaces
+
+| View | Path | Audience |
+|---|---|---|
+| **Upload** | `/` | Anyone — photograph or select an invoice, review extracted fields, submit |
+| **Dashboard** | `/dashboard` | Management — live KPI cards, volume chart, decision distribution, invoice table |
+| **Operator Workbench** | `/operator` | AP team — invoice queue, pipeline timeline, full detail panel, manual overrides |
+| **Transaction Ledger** | `/transactions` | Finance admin — add, edit, delete the transactions the matcher uses for approval |
 
 ---
 
 ## Components
 
-### Producer (`producer/`)
-
-A single Python process running six async workers via `asyncio.gather()`.
-
-| Worker | Responsibility |
-|---|---|
-| `generator.py` | Emits synthetic invoices at a configurable rate |
-| `parser.py` | Extracts structured fields from readable invoice text using regex |
-| `enricher.py` | Calls the Claude API (`claude-opus-4-6`) for unreadable or low-confidence invoices |
-| `validator.py` | Rule-based checks: required fields, VAT format by country, date logic, line-item sum |
-| `matcher.py` | Fuzzy-matches each invoice against a payment transaction ledger |
-| `router.py` | Issues the final APPROVED / REJECTED / ESCALATED decision with structured feedback |
-
-**Matching logic** combines amount proximity (±5% tolerance, 65% weight) with supplier name similarity (Jaccard word-set, 35% weight) within a ±14-day date window.
-
-**Routing thresholds:**
-- Auto-approval cap: €10,000
-- Discrepancy escalation: > €50
-- Low confidence escalation: < 75%
-
 ### Backend (`backend/`)
 
-Node.js service (KafkaJS + Socket.io + Redis).
+Node.js service — Express, KafkaJS, Socket.io, ioredis.
 
-- Consumes `invoices.decisions` and `invoices.validated` from Kafka
-- Persists invoice state in Redis (sorted set capped at 500 entries, LRU eviction)
-- Tracks aggregate counters (total, approved, rejected, escalated) in Redis hashes
-- Pushes `invoice:new`, `invoice:stage`, and `stats:update` events over WebSocket
-- Exposes a REST API at `/api/invoices` and `/api/stats`
+| File | Role |
+|---|---|
+| `server.js` | Express app, Socket.io, bootstrap, seed transactions |
+| `consumer.js` | Kafka consumer — decisions + stage updates → WebSocket push |
+| `redis.js` | Invoice state, counters, transaction CRUD |
+| `kafka-producer.js` | Shared Kafka producer singleton for upload route |
+| `routes/upload.js` | `POST /api/upload` — Claude Vision OCR + field extraction · `POST /api/upload/confirm` — publish to Kafka |
+| `routes/invoices.js` | `GET /api/invoices` — paginated list with filters |
+| `routes/stats.js` | `GET /api/stats` — aggregate counters |
+| `routes/transactions.js` | `GET/POST/PUT/DELETE /api/transactions` — live ledger management |
+
+### Producer (`producer/`)
+
+Single Python process — six async workers via `asyncio.gather()`.
+
+| Worker | Consumes | Produces | Notes |
+|---|---|---|---|
+| `generator` | — | `invoices.raw` | Synthetic invoice flood — disabled by default |
+| `parser` | `invoices.raw` | `invoices.parsed` or `invoices.ai_enriched` | Regex extraction; routes low-confidence to AI |
+| `enricher` | `invoices.ai_enriched` | `invoices.validated` | Claude `claude-haiku-4-5-20251001` structured output |
+| `validator` | `invoices.parsed` | `invoices.validated` | Rule checks: VAT, dates, amounts, line items |
+| `matcher` | `invoices.validated` | `invoices.matched` | Fuzzy match against Redis transaction ledger |
+| `router` | `invoices.matched` | `invoices.decisions` | APPROVED / REJECTED / ESCALATED with feedback |
+
+**Matching logic:** amount proximity ±5% (65% weight) + Jaccard supplier name similarity (35% weight) within ±14-day date window.
+
+**Routing thresholds:** auto-approval cap €10,000 · discrepancy escalation >€50 · low confidence <75%.
 
 ### Frontend (`frontend/`)
 
-Vue 3 SPA (Pinia, Vue Router, Tailwind CSS, Chart.js), served by Nginx.
-
-**Dashboard** (`/`)
-- KPI cards: STP rate, total processed, escalation rate, rejected count
-- Line chart: invoice volume over the last 60 minutes (per-minute buckets)
-- Doughnut chart: decision distribution (approved / rejected / escalated)
-- Live-updating invoice table with detail modal
-
-**Operator Workbench** (`/operator`)
-- Split-pane layout: scrollable invoice queue (left) + detail panel (right)
-- Search by invoice ID or supplier name; filter by decision status
-- Detail panel: pipeline timeline, extracted invoice fields, line items, validation errors/warnings, transaction match result, structured feedback
-- Manual override actions for escalated invoices (Approve / Reject / Re-escalate)
+Vue 3 SPA — Pinia, Vue Router, Tailwind CSS, Chart.js — served by Nginx.
 
 ---
 
@@ -116,12 +125,12 @@ Vue 3 SPA (Pinia, Vue Router, Tailwind CSS, Chart.js), served by Nginx.
 | Layer | Technology |
 |---|---|
 | Message broker | Apache Kafka (Confluent 7.5, 6 topics) |
-| State store | Redis 7 (sorted set + hash counters, 128 MB cap) |
-| Producer | Python 3.11, aiokafka, Pydantic v2, Anthropic SDK |
-| AI extraction | Claude `claude-opus-4-6` with adaptive thinking + JSON structured output |
-| Backend | Node.js 20, KafkaJS, Socket.io, ioredis |
+| State store | Redis 7 (sorted set + hash counters + transaction ledger, 128 MB cap) |
+| Producer | Python 3.11, aiokafka, Pydantic v2, Anthropic SDK, redis-py |
+| AI (OCR + enrichment) | Claude `claude-haiku-4-5-20251001` — Vision + structured JSON output |
+| Backend | Node.js 20, KafkaJS, Socket.io, ioredis, multer |
 | Frontend | Vue 3, Pinia, Vue Router, Tailwind CSS, Chart.js |
-| Serving | Nginx (SPA routing, API proxy, WebSocket upgrade) |
+| Serving | Nginx (SPA routing, `/api/` proxy, WebSocket upgrade, 15 MB upload limit) |
 | Orchestration | Docker Compose (7 services) |
 
 ---
@@ -130,43 +139,44 @@ Vue 3 SPA (Pinia, Vue Router, Tailwind CSS, Chart.js), served by Nginx.
 
 ### Prerequisites
 
-- Docker and Docker Compose
-- An Anthropic API key (used for unreadable invoice extraction)
+- Docker CE and Docker Compose plugin (v2)
+- An Anthropic API key
+
+> **Important:** use Docker CE from the official Docker repository, not `docker.io` from Ubuntu's default packages. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for install instructions.
 
 ### Setup
 
 ```bash
 cp .env.example .env
-```
-
-Edit `.env` and set your API key:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
+nano .env          # set ANTHROPIC_API_KEY and CORS_ORIGIN
 ```
 
 ### Run
 
 ```bash
-docker-compose up --build
+docker compose up --build -d
 ```
 
-The stack takes ~30 seconds to initialise (Kafka broker health checks, topic creation). Once ready:
+Wait ~30 seconds for Kafka to initialise, then open:
 
 | Interface | URL |
 |---|---|
-| Dashboard | http://localhost |
-| Operator Workbench | http://localhost/operator |
+| Upload | http://localhost |
+| Dashboard | http://localhost/dashboard |
+| Operator | http://localhost/operator |
+| Transactions | http://localhost/transactions |
 
-### Configuration
+---
 
-All tuneable parameters are in `.env`:
+## Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `INVOICE_RATE_SECONDS` | `3` | Seconds between generated invoices |
-| `UNREADABLE_RATE` | `0.20` | Fraction routed through the AI extraction path |
-| `CORS_ORIGIN` | `http://localhost` | Allowed origin for the backend |
+| `ANTHROPIC_API_KEY` | — | **Required.** Used for OCR and AI enrichment |
+| `CORS_ORIGIN` | `http://localhost` | Allowed browser origin for the backend |
+| `DISABLE_GENERATOR` | `true` | Set `false` to enable synthetic invoice flood (demo mode) |
+| `INVOICE_RATE_SECONDS` | `3` | Seconds between generated invoices (generator only) |
+| `UNREADABLE_RATE` | `0.20` | Fraction of generated invoices routed through Claude (generator only) |
 | `VITE_API_URL` | `/api` | Frontend API base URL (build-time) |
 | `VITE_WS_URL` | `` | WebSocket base URL (defaults to same host) |
 
@@ -179,36 +189,47 @@ All tuneable parameters are in `.env`:
 ├── docker-compose.yml
 ├── .env.example
 ├── producer/
-│   ├── main.py                  # asyncio.gather() entrypoint
+│   ├── main.py                    # asyncio.gather() — all 6 workers
 │   ├── workers/
-│   │   ├── generator.py
-│   │   ├── parser.py
-│   │   ├── enricher.py
-│   │   ├── validator.py
-│   │   ├── matcher.py
-│   │   └── router.py
+│   │   ├── generator.py           # synthetic invoice emitter (optional)
+│   │   ├── parser.py              # regex field extraction
+│   │   ├── enricher.py            # Claude AI extraction
+│   │   ├── validator.py           # rule-based validation
+│   │   ├── matcher.py             # fuzzy transaction matching (reads Redis)
+│   │   └── router.py              # decision engine
 │   └── shared/
-│       ├── models.py            # InvoiceEnvelope + all sub-models
-│       ├── mock_data.py         # Synthetic invoice templates
-│       └── mock_transactions.py # Payment transaction ledger
+│       ├── models.py              # InvoiceEnvelope + all sub-models
+│       ├── mock_data.py           # synthetic invoice templates
+│       └── mock_transactions.py   # fallback transaction list (unused at runtime)
 ├── backend/
 │   ├── server.js
 │   ├── consumer.js
 │   ├── redis.js
+│   ├── kafka-producer.js
 │   └── routes/
+│       ├── upload.js              # OCR + confirm endpoints
 │       ├── invoices.js
-│       └── stats.js
+│       ├── stats.js
+│       └── transactions.js        # live ledger CRUD
 └── frontend/
     ├── src/
     │   ├── views/
-    │   │   ├── Dashboard.vue
-    │   │   └── Operator.vue
+    │   │   ├── Upload.vue         # landing page — OCR, field edit, submit
+    │   │   ├── Dashboard.vue      # KPI cards, charts, invoice table
+    │   │   ├── Operator.vue       # operator workbench
+    │   │   └── Transactions.vue   # transaction ledger management
     │   ├── components/
     │   ├── stores/
     │   └── composables/
     ├── nginx.conf
     └── Dockerfile
 ```
+
+---
+
+## Deployment
+
+For a full step-by-step guide to deploying on a VPS see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 ---
 
@@ -225,3 +246,17 @@ Designed to run on a modest VPS (2 vCPU / 4 GB RAM):
 | Backend | ~80 MB |
 | Frontend (Nginx) | ~20 MB |
 | **Total** | **~1.15 GB** |
+
+---
+
+## API Cost Estimate
+
+Using `claude-haiku-4-5-20251001` for OCR and field extraction:
+
+| Volume | Estimated monthly cost |
+|---|---|
+| 500 uploads | ~$1.50 |
+| 2,000 uploads | ~$5.70 |
+| 10,000 uploads | ~$28 |
+
+Enabling the AI enricher on the generator (20% of synthetic invoices via Claude) adds ~$15–18/month per 2,000 auto-processed invoices.
