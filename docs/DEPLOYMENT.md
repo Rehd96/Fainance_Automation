@@ -215,3 +215,94 @@ certbot --nginx -d yourdomain.com
 ```
 
 Or use [Caddy](https://caddyserver.com) as a simpler alternative — it handles HTTPS automatically.
+
+---
+
+## Subpath deployment (e.g. `/fai` alongside other apps)
+
+Use this when you already host other applications on the same domain and want Fainance Automation reachable at `https://yourdomain.com/fai`.
+
+### 1. Configure `.env`
+
+```env
+# Tell the frontend build its base path
+VITE_BASE=/fai/
+VITE_API_URL=/fai/api
+VITE_WS_PATH=/fai/socket.io/
+VITE_WS_URL=
+
+# Bind to localhost only — host Nginx will proxy
+FRONTEND_BIND=127.0.0.1
+FRONTEND_PORT=8081
+BACKEND_BIND=127.0.0.1
+BACKEND_PORT=3001
+
+# Set CORS to the actual origin
+CORS_ORIGIN=https://yourdomain.com
+```
+
+### 2. Build and start
+
+```bash
+docker compose up --build -d
+```
+
+The frontend container now listens on `127.0.0.1:8081` and the backend on `127.0.0.1:3001`.
+
+### 3. Add Nginx location blocks to your existing host config
+
+Find the `server` block that handles your domain (in `/etc/nginx/sites-available/` or `/etc/nginx/conf.d/`), then add these **before** any `location /` catch-all:
+
+```nginx
+# ── Fainance Automation (/fai) ──────────────────────────────────
+
+# Static frontend assets
+location /fai/ {
+    proxy_pass         http://127.0.0.1:8081/;
+    proxy_http_version 1.1;
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+}
+
+# REST API  (strips /fai prefix before forwarding)
+location /fai/api/ {
+    proxy_pass         http://127.0.0.1:3001/api/;
+    proxy_http_version 1.1;
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    client_max_body_size 15m;
+}
+
+# WebSocket (Socket.io)  —  strips /fai prefix
+location /fai/socket.io/ {
+    proxy_pass         http://127.0.0.1:3001/socket.io/;
+    proxy_http_version 1.1;
+    proxy_set_header   Upgrade           $http_upgrade;
+    proxy_set_header   Connection        "upgrade";
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_read_timeout 86400;
+}
+```
+
+### 4. Reload Nginx
+
+```bash
+nginx -t && systemctl reload nginx
+```
+
+### 5. Verify
+
+```bash
+# Frontend loads
+curl -I https://yourdomain.com/fai/
+
+# API responds
+curl https://yourdomain.com/fai/api/health
+```
+
+Open `https://yourdomain.com/fai` in a browser — all four views (Upload, Dashboard, Operator, Transactions) should work.

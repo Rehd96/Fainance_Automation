@@ -5,7 +5,7 @@ import Operator     from "../views/Operator.vue";
 import Transactions from "../views/Transactions.vue";
 
 export default createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: "/",             component: Upload       },
     { path: "/dashboard",    component: Dashboard    },

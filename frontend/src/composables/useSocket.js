@@ -8,7 +8,8 @@ let socket   = null;
 export function useSocket() {
   if (socket) return socket;
 
-  socket = io(WS_URL, { transports: ["websocket", "polling"] });
+  const WS_PATH = import.meta.env.VITE_WS_PATH || "/socket.io/";
+  socket = io(WS_URL, { path: WS_PATH, transports: ["websocket", "polling"] });
 
   socket.on("connect",    () => console.log("[ws] connected", socket.id));
   socket.on("disconnect", () => console.log("[ws] disconnected"));
