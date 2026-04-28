@@ -1,6 +1,7 @@
 "use strict";
 const { Kafka } = require("kafkajs");
 const { saveInvoice, incrementStats, getStats } = require("./redis");
+const logger = require("./logger");
 
 const kafka = new Kafka({
   clientId: "fainance-backend",
@@ -18,7 +19,7 @@ async function startConsumer(io) {
   // and to validated (used by Operator pipeline view)
   await consumer.subscribe({ topics: ["invoices.decisions", "invoices.validated"], fromBeginning: false });
 
-  console.log("[consumer] subscribed to invoices.decisions + invoices.validated");
+  logger.info("consumer", "subscribed", "invoices.decisions + invoices.validated");
 
   await consumer.run({
     eachMessage: async ({ topic, message }) => {
@@ -39,16 +40,31 @@ async function startConsumer(io) {
         io.emit("stats:update",   stats);
 
         const status = envelope.decision?.status || "unknown";
-        console.log(`[consumer] ${envelope.invoice_id}  ${status.toUpperCase()}  → broadcast`);
+        logger.info("pipeline", `decision.${status}`,
+          `${envelope.invoice_id} → ${status.toUpperCase()}`,
+          {
+            invoice_id:        envelope.invoice_id,
+            status,
+            escalation_reason: envelope.decision?.escalation_reason,
+            amount:            envelope.payload?.amount,
+            currency:          envelope.payload?.currency,
+            supplier:          envelope.payload?.supplier_name,
+            actor_type:        envelope.actor_type,
+            processing_time_ms: envelope.processing_time_ms,
+          });
       }
 
       if (topic === "invoices.validated") {
-        // Emit pipeline stage update (Operator view only)
         io.emit("invoice:stage", {
           invoice_id: envelope.invoice_id,
           stage:      envelope.stage,
           validation: envelope.validation,
           processed_at: envelope.processed_at,
+        });
+        logger.debug("pipeline", "stage.validated", envelope.invoice_id, {
+          invoice_id: envelope.invoice_id,
+          is_valid:   envelope.validation?.is_valid,
+          errors:     envelope.validation?.errors,
         });
       }
     },

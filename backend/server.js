@@ -6,6 +6,9 @@ const cors       = require("cors");
 
 const { startConsumer } = require("./consumer");
 const { getStats, listInvoices, seedTransactions } = require("./redis");
+const logger = require("./logger");
+const { pruneOlderThanDays } = require("./db");
+const { RETENTION_DAYS } = require("./auth");
 
 // Default transaction ledger — used only on first boot (Redis empty)
 const DEFAULT_TRANSACTIONS = [
@@ -47,11 +50,12 @@ app.use("/api/invoices",     require("./routes/invoices"));
 app.use("/api/stats",        require("./routes/stats"));
 app.use("/api/upload",       require("./routes/upload"));
 app.use("/api/transactions", require("./routes/transactions"));
+app.use("/api/logs",         require("./routes/logs"));
 app.get("/api/health",       (_req, res) => res.json({ status: "ok" }));
 
 // ── WebSocket ──────────────────────────────────────────────────────────────────
 io.on("connection", async (socket) => {
-  console.log(`[ws] client connected  ${socket.id}`);
+  logger.info("ws", "client.connected", `socket=${socket.id}`, { socket_id: socket.id });
 
   // Send snapshot on connect so the dashboard isn't empty
   try {
@@ -61,11 +65,11 @@ io.on("connection", async (socket) => {
     ]);
     socket.emit("snapshot", { stats, invoices });
   } catch (e) {
-    console.error("[ws] snapshot error:", e.message);
+    logger.error("ws", "snapshot.failed", e.message, { socket_id: socket.id });
   }
 
   socket.on("disconnect", () =>
-    console.log(`[ws] client disconnected  ${socket.id}`)
+    logger.info("ws", "client.disconnected", `socket=${socket.id}`, { socket_id: socket.id })
   );
 });
 
@@ -74,11 +78,20 @@ io.on("connection", async (socket) => {
   try {
     await seedTransactions(DEFAULT_TRANSACTIONS);
     await startConsumer(io);
-    httpServer.listen(PORT, () =>
-      console.log(`[server] listening on :${PORT}`)
-    );
+
+    // Daily log retention prune
+    setInterval(() => {
+      try {
+        const removed = pruneOlderThanDays(RETENTION_DAYS);
+        if (removed) logger.info("system", "logs.pruned", `removed ${removed} rows older than ${RETENTION_DAYS} days`);
+      } catch (e) { logger.error("system", "logs.prune_failed", e.message); }
+    }, 24 * 60 * 60 * 1000);
+
+    httpServer.listen(PORT, () => {
+      logger.info("system", "server.started", `listening on :${PORT}`, { port: PORT, retention_days: RETENTION_DAYS });
+    });
   } catch (e) {
-    console.error("[server] fatal startup error:", e);
+    logger.error("system", "server.fatal", e.message);
     process.exit(1);
   }
 })();

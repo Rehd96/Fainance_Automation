@@ -2,6 +2,7 @@
 const express = require("express");
 const { v4: uuidv4 } = require("uuid");
 const { listTransactions, saveTransaction, deleteTransaction } = require("../redis");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -10,6 +11,7 @@ router.get("/", async (_req, res) => {
   try {
     res.json(await listTransactions());
   } catch (e) {
+    logger.error("transactions", "list.failed", e.message);
     res.status(500).json({ error: e.message });
   }
 });
@@ -31,8 +33,10 @@ router.post("/", async (req, res) => {
 
   try {
     await saveTransaction(txn);
+    logger.info("transactions", "created", `${txn.id} ${txn.supplier} ${txn.amount} ${txn.currency}`, txn);
     res.status(201).json(txn);
   } catch (e) {
+    logger.error("transactions", "create.failed", e.message, txn);
     res.status(500).json({ error: e.message });
   }
 });
@@ -50,8 +54,10 @@ router.put("/:id", async (req, res) => {
   };
   try {
     await saveTransaction(txn);
+    logger.info("transactions", "updated", `${txn.id} ${txn.supplier} ${txn.amount} ${txn.currency}`, txn);
     res.json(txn);
   } catch (e) {
+    logger.error("transactions", "update.failed", e.message, txn);
     res.status(500).json({ error: e.message });
   }
 });
@@ -60,8 +66,10 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
   try {
     await deleteTransaction(req.params.id);
+    logger.info("transactions", "deleted", req.params.id, { id: req.params.id });
     res.json({ ok: true });
   } catch (e) {
+    logger.error("transactions", "delete.failed", e.message, { id: req.params.id });
     res.status(500).json({ error: e.message });
   }
 });

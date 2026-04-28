@@ -4,7 +4,7 @@
     <!-- ── IDLE ─────────────────────────────────────────────────────────────── -->
     <template v-if="phase === 'idle'">
       <h1 class="text-2xl font-semibold text-slate-100 mb-2">Upload an Invoice</h1>
-      <p class="text-muted text-sm mb-8">Take a photo or select an image — we'll extract and process it automatically.</p>
+      <p class="text-muted text-sm mb-8">Take a photo or select an image / PDF — we'll extract and process it automatically.</p>
 
       <div
         class="w-full max-w-lg h-52 rounded-2xl border-2 border-dashed border-border flex flex-col items-center justify-center gap-3 cursor-pointer transition-colors hover:border-indigo-500 hover:bg-indigo-500/5"
@@ -19,11 +19,11 @@
             d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
         </svg>
         <span class="text-slate-400 text-sm">Drag & drop or <span class="text-indigo-400 font-medium">browse</span></span>
-        <span class="text-xs text-muted">JPG, PNG, WEBP · max 10 MB</span>
+        <span class="text-xs text-muted">JPG, PNG, WEBP, GIF, BMP, TIFF, PDF · max 10 GB</span>
       </div>
 
-      <input ref="fileInput"   type="file" accept="image/*"                       class="hidden" @change="onFileSelect" />
-      <input ref="cameraInput" type="file" accept="image/*" capture="environment" class="hidden" @change="onFileSelect" />
+      <input ref="fileInput"   type="file" accept="image/*,application/pdf"                       class="hidden" @change="onFileSelect" />
+      <input ref="cameraInput" type="file" accept="image/*"                    capture="environment" class="hidden" @change="onFileSelect" />
 
       <button
         class="mt-5 flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
@@ -42,7 +42,14 @@
     <template v-else-if="phase === 'preview'">
       <h2 class="text-xl font-semibold text-slate-100 mb-6">Review your invoice</h2>
       <div class="rounded-2xl overflow-hidden border border-border shadow-xl mb-6 max-w-sm w-full">
-        <img :src="previewUrl" alt="Invoice preview" class="w-full object-contain max-h-96 bg-black" />
+        <img v-if="!isPdf" :src="previewUrl" alt="Invoice preview" class="w-full object-contain max-h-96 bg-black" />
+        <div v-else class="flex flex-col items-center justify-center gap-3 py-12 bg-black/30">
+          <svg class="w-14 h-14 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>
+          </svg>
+          <span class="text-slate-300 text-sm font-medium max-w-xs truncate px-4">{{ selectedFile?.name }}</span>
+        </div>
       </div>
       <div class="flex gap-3">
         <button class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors" @click="extractFields">
@@ -71,10 +78,45 @@
         <h2 class="text-xl font-semibold text-slate-100 mb-1">Review &amp; Edit Fields</h2>
         <p class="text-muted text-sm mb-6">Check the extracted values and correct any errors before submitting.</p>
 
+        <!-- ── Context check banner ───────────────────────────────────────────── -->
+        <div v-if="context" class="mb-5 rounded-xl border px-4 py-3 text-sm"
+             :class="context.is_invoice ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-amber-500/50 bg-amber-500/10'">
+          <div class="flex items-start gap-3">
+            <svg class="w-5 h-5 flex-shrink-0 mt-0.5"
+                 :class="context.is_invoice ? 'text-emerald-400' : 'text-amber-400'"
+                 fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path v-if="context.is_invoice" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+            <div class="flex-1">
+              <p :class="context.is_invoice ? 'text-emerald-200' : 'text-amber-200'" class="font-medium">
+                Detected: <span class="capitalize">{{ context.document_type }}</span>
+                <span v-if="!context.is_invoice" class="ml-2 text-amber-300">— this may not be an invoice</span>
+              </p>
+              <p class="text-slate-400 text-xs mt-1">{{ context.summary }}</p>
+              <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-muted font-mono">
+                <span>{{ context.page_count }} {{ context.page_count === 1 ? 'page' : 'pages' }}</span>
+                <span>{{ context.file_size_human }}</span>
+                <span>{{ context.mime_type }}</span>
+                <span>{{ context.fields_filled }}/9 fields</span>
+                <span>{{ context.processing_ms }} ms</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="flex gap-6">
           <!-- Thumbnail -->
           <div class="flex-shrink-0">
-            <img :src="previewUrl" alt="Invoice" class="w-32 rounded-xl border border-border object-contain bg-black" />
+            <img v-if="!isPdf" :src="previewUrl" alt="Invoice" class="w-32 rounded-xl border border-border object-contain bg-black" />
+            <div v-else class="w-32 h-40 rounded-xl border border-border bg-black/40 flex items-center justify-center">
+              <svg class="w-10 h-10 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                  d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>
+              </svg>
+            </div>
           </div>
 
           <!-- Form -->
@@ -206,6 +248,7 @@ import { RouterLink } from "vue-router";
 const phase        = ref("idle");
 const previewUrl   = ref(null);
 const selectedFile = ref(null);
+const isPdf        = ref(false);
 const dragging     = ref(false);
 const fileInput    = ref(null);
 const cameraInput  = ref(null);
@@ -216,6 +259,7 @@ const errorMsg     = ref("");
 const invoiceId    = ref(null);
 const rawText      = ref("");
 const imageFilename = ref("");
+const context      = ref(null);
 const fields = reactive({
   invoice_number: "",
   supplier_name:  "",
@@ -238,12 +282,13 @@ function onFileSelect(e) {
 function onDrop(e) {
   dragging.value = false;
   const file = e.dataTransfer.files?.[0];
-  if (file && file.type.startsWith("image/")) loadPreview(file);
+  if (file && (file.type.startsWith("image/") || file.type === "application/pdf")) loadPreview(file);
 }
 
 function loadPreview(file) {
   selectedFile.value = file;
-  previewUrl.value   = URL.createObjectURL(file);
+  isPdf.value        = file.type === "application/pdf";
+  previewUrl.value   = isPdf.value ? null : URL.createObjectURL(file);
   phase.value        = "preview";
 }
 
@@ -263,6 +308,7 @@ async function extractFields() {
     invoiceId.value     = data.invoice_id;
     rawText.value       = data.raw_text;
     imageFilename.value = data.image_url?.split("/").pop() || "";
+    context.value       = data.context || null;
 
     Object.assign(fields, {
       invoice_number: data.fields.invoice_number ?? "",
@@ -313,8 +359,10 @@ function reset() {
   phase.value        = "idle";
   previewUrl.value   = null;
   selectedFile.value = null;
+  isPdf.value        = false;
   invoiceId.value    = null;
   rawText.value      = "";
+  context.value      = null;
   result.value       = null;
   errorMsg.value     = "";
   Object.assign(fields, { invoice_number: "", supplier_name: "", supplier_vat: "", invoice_date: "", due_date: "", amount: "", currency: "EUR", bank_account: "", payment_terms: "" });
