@@ -1,19 +1,22 @@
 """
 Worker 3 — AI Enricher
 Consumes unreadable invoices from invoices.ai_enriched,
-calls Claude to extract structured data, re-produces enriched envelope.
+calls a local Ollama model to extract structured data, re-produces enriched envelope.
 """
 import asyncio
 import json
 import os
 from datetime import datetime, timezone
 
-import anthropic
+import httpx
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 
 from shared.models import InvoiceEnvelope, InvoicePayload, LineItem, Stage
+
+OLLAMA_URL   = os.getenv("OLLAMA_URL",   "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b")
 
 
 # ── Claude structured output schema ──────────────────────────────────────────
@@ -47,25 +50,23 @@ _SYSTEM = (
 )
 
 
-async def _call_claude(raw_text: str, client: anthropic.AsyncAnthropic) -> tuple[InvoicePayload, float]:
-    response = await client.messages.create(
-        model       = "claude-opus-4-6",
-        max_tokens  = 1024,
-        thinking    = {"type": "adaptive"},
-        system      = _SYSTEM,
-        messages    = [{"role": "user", "content": f"Extract invoice fields:\n\n{raw_text}"}],
-        output_config = {
-            "format": {
-                "type":   "json_schema",
-                "schema": _Schema.model_json_schema(),
-            }
-        },
-    )
-    text_block = next((b for b in response.content if b.type == "text"), None)
-    if not text_block:
-        return InvoicePayload(), 0.0
+async def _call_ollama(raw_text: str) -> tuple[InvoicePayload, float]:
+    async with httpx.AsyncClient(timeout=120.0) as http:
+        resp = await http.post(
+            f"{OLLAMA_URL}/api/chat",
+            json={
+                "model":   OLLAMA_MODEL,
+                "messages": [{
+                    "role":    "user",
+                    "content": f"{_SYSTEM}\n\nExtract invoice fields:\n\n{raw_text}",
+                }],
+                "stream": False,
+                "format": _Schema.model_json_schema(),
+            },
+        )
+        resp.raise_for_status()
 
-    data = json.loads(text_block.text)
+    data = json.loads(resp.json()["message"]["content"])
 
     line_items = [
         LineItem(**item) for item in (data.get("line_items") or [])
@@ -89,9 +90,6 @@ async def _call_claude(raw_text: str, client: anthropic.AsyncAnthropic) -> tuple
 
 
 async def run(bootstrap_servers: str) -> None:
-    api_key = os.getenv("ANTHROPIC_API_KEY")
-    client  = anthropic.AsyncAnthropic(api_key=api_key)
-
     consumer = AIOKafkaConsumer(
         "invoices.ai_enriched",
         bootstrap_servers   = bootstrap_servers,
@@ -112,7 +110,7 @@ async def run(bootstrap_servers: str) -> None:
             env = InvoiceEnvelope(**msg.value)
             print(f"[enricher] processing {env.invoice_id} via Claude API...")
             try:
-                payload, confidence = await _call_claude(env.raw_text, client)
+                payload, confidence = await _call_ollama(env.raw_text)
                 env.payload          = payload
                 env.confidence_score = confidence
                 env.ai_processed     = True

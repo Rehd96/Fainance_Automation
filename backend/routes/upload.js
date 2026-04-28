@@ -4,11 +4,12 @@ const multer     = require("multer");
 const path       = require("path");
 const fs         = require("fs");
 const { v4: uuidv4 } = require("uuid");
-const Anthropic  = require("@anthropic-ai/sdk");
 const { getProducer } = require("../kafka-producer");
 
 const router      = express.Router();
 const UPLOADS_DIR = process.env.UPLOADS_DIR || "/uploads";
+const OLLAMA_URL  = process.env.OLLAMA_URL  || "http://localhost:11434";
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5vl:7b";
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
@@ -30,8 +31,6 @@ const upload = multer({
   },
 });
 
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
 // ── POST /api/upload ── Step 1: OCR + field extraction, no Kafka yet ──────────
 router.post("/", upload.single("image"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "No image provided" });
@@ -41,20 +40,15 @@ router.post("/", upload.single("image"), async (req, res) => {
   try {
     const base64 = fs.readFileSync(filePath).toString("base64");
 
-    // Single Claude call: OCR + structured extraction in one shot
-    const response = await anthropic.messages.create({
-      model:      "claude-haiku-4-5-20251001",
-      max_tokens: 1536,
-      messages: [{
-        role: "user",
-        content: [
-          {
-            type:   "image",
-            source: { type: "base64", media_type: req.file.mimetype, data: base64 },
-          },
-          {
-            type: "text",
-            text: `This is an invoice image. Do two things:
+    const ollamaRes = await fetch(`${OLLAMA_URL}/api/chat`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      signal:  AbortSignal.timeout(270_000),
+      body: JSON.stringify({
+        model:  OLLAMA_MODEL,
+        messages: [{
+          role:    "user",
+          content: `This is an invoice image. Do two things:
 1. Extract all visible text exactly as it appears.
 2. Parse the following fields from that text.
 
@@ -71,19 +65,25 @@ Reply with ONLY a JSON object in this exact shape (no markdown, no explanation):
   "bank_account": "<string or null>",
   "payment_terms": "<string or null>"
 }`,
-          },
-        ],
-      }],
+          images: [base64],
+        }],
+        stream: false,
+        format: "json",
+      }),
     });
+
+    if (!ollamaRes.ok) {
+      const err = await ollamaRes.text();
+      throw new Error(`Ollama error: ${err}`);
+    }
+
+    const ollamaData = await ollamaRes.json();
 
     let parsed;
     try {
-      const text = response.content[0].text.trim();
-      // Strip markdown code fences if present
-      const json = text.replace(/^```[a-z]*\n?/i, "").replace(/```$/m, "").trim();
-      parsed = JSON.parse(json);
+      parsed = JSON.parse(ollamaData.message?.content || "{}");
     } catch {
-      parsed = { raw_text: response.content[0].text };
+      parsed = { raw_text: ollamaData.message?.content || "" };
     }
 
     const invoiceId = `INV-${uuidv4().slice(0, 8).toUpperCase()}`;

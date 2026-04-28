@@ -103,11 +103,14 @@ services:
         condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
       INVOICE_RATE_SECONDS: ${INVOICE_RATE_SECONDS:-3}
       UNREADABLE_RATE: ${UNREADABLE_RATE:-0.20}
       REDIS_URL: redis://redis:6379
       DISABLE_GENERATOR: ${DISABLE_GENERATOR:-true}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   # ── Consumer layer (Node.js) ──────────────────────────────────────
@@ -126,8 +129,11 @@ services:
       REDIS_URL: redis://redis:6379
       PORT: 3000
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5vl:7b}
       UPLOADS_DIR: /uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - uploads_data:/uploads
     ports:
