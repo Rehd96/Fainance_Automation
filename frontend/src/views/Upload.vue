@@ -4,11 +4,13 @@
     <!-- ── IDLE ─────────────────────────────────────────────────────────────── -->
     <template v-if="phase === 'idle'">
       <h1 class="text-2xl font-semibold text-slate-100 mb-2">Upload an Invoice</h1>
-      <p class="text-muted text-sm mb-8">Take a photo or select an image / PDF — we'll extract and process it automatically.</p>
+      <p class="text-muted text-sm mb-1">Upload an invoice image or PDF and Claude AI will extract all the key fields for you to review.</p>
+      <p class="text-muted text-sm mb-6">Once you confirm the extracted data, the invoice is submitted into the processing pipeline — it will be validated, matched against the payment ledger, and routed to <span class="text-green-400 font-medium">Approved</span>, <span class="text-red-400 font-medium">Rejected</span>, or <span class="text-yellow-400 font-medium">Escalated</span>. Results appear live on the Dashboard.</p>
 
       <div
         class="w-full max-w-lg h-52 rounded-2xl border-2 border-dashed border-border flex flex-col items-center justify-center gap-3 cursor-pointer transition-colors hover:border-indigo-500 hover:bg-indigo-500/5"
         :class="{ 'border-indigo-500 bg-indigo-500/10': dragging }"
+        title="Click to browse files, or drag and drop an invoice image or PDF here"
         @click="fileInput.click()"
         @dragover.prevent="dragging = true"
         @dragleave="dragging = false"
@@ -19,23 +21,27 @@
             d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
         </svg>
         <span class="text-slate-400 text-sm">Drag & drop or <span class="text-indigo-400 font-medium">browse</span></span>
-        <span class="text-xs text-muted">JPG, PNG, WEBP, GIF, BMP, TIFF, PDF · max 10 GB</span>
+        <span class="text-xs text-muted">JPG, PNG, WEBP, GIF, BMP, TIFF, PDF · max 10 MB</span>
       </div>
 
       <input ref="fileInput"   type="file" accept="image/*,application/pdf"                       class="hidden" @change="onFileSelect" />
       <input ref="cameraInput" type="file" accept="image/*"                    capture="environment" class="hidden" @change="onFileSelect" />
 
-      <button
-        class="mt-5 flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
-        @click="cameraInput.click()"
-      >
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>
-        </svg>
-        Take Photo
-      </button>
+      <div class="mt-5">
+        <Tooltip tip="Open your device camera to photograph an invoice directly">
+          <button
+            class="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
+            @click="cameraInput.click()"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+            Take Photo
+          </button>
+        </Tooltip>
+      </div>
     </template>
 
     <!-- ── PREVIEW ───────────────────────────────────────────────────────────── -->
@@ -52,12 +58,16 @@
         </div>
       </div>
       <div class="flex gap-3">
-        <button class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors" @click="extractFields">
-          Extract Fields
-        </button>
-        <button class="px-5 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors" @click="reset">
-          Choose Different
-        </button>
+        <Tooltip tip="Send the file to Claude AI for OCR — fields will be extracted and pre-filled for your review">
+          <button class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors" @click="extractFields">
+            Extract Fields
+          </button>
+        </Tooltip>
+        <Tooltip tip="Go back and select a different file">
+          <button class="px-5 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors" @click="reset">
+            Choose Different
+          </button>
+        </Tooltip>
       </div>
     </template>
 
@@ -100,8 +110,12 @@
                 <span>{{ context.page_count }} {{ context.page_count === 1 ? 'page' : 'pages' }}</span>
                 <span>{{ context.file_size_human }}</span>
                 <span>{{ context.mime_type }}</span>
-                <span>{{ context.fields_filled }}/9 fields</span>
-                <span>{{ context.processing_ms }} ms</span>
+                <Tooltip tip="How many of the 9 key invoice fields were successfully extracted">
+                  <span class="cursor-default border-b border-dotted border-slate-600">{{ context.fields_filled }}/9 fields</span>
+                </Tooltip>
+                <Tooltip tip="Time taken by the AI to process this document">
+                  <span class="cursor-default border-b border-dotted border-slate-600">{{ context.processing_ms }} ms</span>
+                </Tooltip>
               </div>
             </div>
           </div>
@@ -175,18 +189,22 @@
 
         <!-- Actions -->
         <div class="flex gap-3 mt-6">
-          <button
-            class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
-            @click="confirm"
-          >
-            Submit Invoice
-          </button>
-          <button
-            class="px-5 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors"
-            @click="reset"
-          >
-            Cancel
-          </button>
+          <Tooltip tip="Confirm the extracted fields and send the invoice into the Kafka processing pipeline">
+            <button
+              class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
+              @click="confirm"
+            >
+              Submit Invoice
+            </button>
+          </Tooltip>
+          <Tooltip tip="Discard this invoice and start over">
+            <button
+              class="px-5 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors"
+              @click="reset"
+            >
+              Cancel
+            </button>
+          </Tooltip>
         </div>
       </div>
     </template>
@@ -217,12 +235,16 @@
           </div>
         </div>
         <div class="flex gap-3">
-          <RouterLink to="/operator" class="flex-1 text-center px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors">
-            Track in Operator Workbench
-          </RouterLink>
-          <button class="px-4 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors" @click="reset">
-            Upload Another
-          </button>
+          <Tooltip tip="Go to the Operator view to watch this invoice move through validation, matching and routing in real time">
+            <RouterLink to="/operator" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors">
+              Track in Operator Workbench
+            </RouterLink>
+          </Tooltip>
+          <Tooltip tip="Upload and process another invoice">
+            <button class="px-4 py-2.5 rounded-xl border border-border hover:bg-border text-slate-300 text-sm transition-colors" @click="reset">
+              Upload Another
+            </button>
+          </Tooltip>
         </div>
       </div>
     </template>
@@ -244,6 +266,7 @@
 <script setup>
 import { ref, reactive } from "vue";
 import { RouterLink } from "vue-router";
+import Tooltip from "../components/Tooltip.vue";
 
 const phase        = ref("idle");
 const previewUrl   = ref(null);

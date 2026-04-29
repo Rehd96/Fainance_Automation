@@ -2,10 +2,14 @@
   <main class="p-6 space-y-6">
     <!-- KPI cards -->
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-      <KpiCard label="STP Rate"        :value="stats.stpRate"        is-percent target=">60%"  :target-min="0.60" />
-      <KpiCard label="Total Processed" :value="stats.total" />
-      <KpiCard label="Escalation Rate" :value="stats.escalationRate" is-percent target="<15%" :target-max="0.15" />
-      <KpiCard label="Rejected"        :value="stats.rejected" />
+      <KpiCard label="STP Rate"        :value="stats.stpRate"        is-percent target=">60%"  :target-min="0.60"
+               tip="Straight-Through Processing rate — % of invoices approved automatically without human intervention. Target: above 60%." />
+      <KpiCard label="Total Processed" :value="stats.total"
+               tip="Total number of invoices processed since the system started (approved + rejected + escalated)." />
+      <KpiCard label="Escalation Rate" :value="stats.escalationRate" is-percent target="<15%" :target-max="0.15"
+               tip="% of invoices escalated to Finance for manual review (high amount, no match, discrepancy, or low confidence). Target: below 15%." />
+      <KpiCard label="Rejected"        :value="stats.rejected"
+               tip="Number of invoices automatically rejected due to validation errors (missing fields, invalid VAT, mismatched amounts, etc.)." />
     </section>
 
     <!-- Charts row -->
@@ -67,7 +71,9 @@
         <div class="card w-full max-w-lg max-h-[80vh] overflow-y-auto space-y-4">
           <div class="flex items-center justify-between">
             <h2 class="font-semibold">{{ invoices.selected.invoice_id }}</h2>
-            <button class="btn-ghost btn" @click="invoices.select(null)">✕</button>
+            <Tooltip tip="Close">
+              <button class="btn-ghost btn" @click="invoices.select(null)">✕</button>
+            </Tooltip>
           </div>
           <StatusBadge :status="invoices.selected.decision?.status" />
           <div class="text-sm space-y-1 text-slate-300">
@@ -91,17 +97,18 @@ import { computed, reactive, onMounted, watch } from "vue";
 import { Line, Doughnut } from "vue-chartjs";
 import {
   Chart as ChartJS, LineElement, PointElement, LinearScale, CategoryScale,
-  ArcElement, Tooltip, Legend, Filler,
+  ArcElement, Tooltip as ChartTooltip, Legend, Filler,
 } from "chart.js";
 
 import KpiCard          from "../components/KpiCard.vue";
+import Tooltip          from "../components/Tooltip.vue";
 import InvoiceRow       from "../components/InvoiceRow.vue";
 import StatusBadge      from "../components/StatusBadge.vue";
 import PipelineTimeline from "../components/PipelineTimeline.vue";
 import { useStatsStore }   from "../stores/stats";
 import { useInvoiceStore } from "../stores/invoices";
 
-ChartJS.register(LineElement, PointElement, LinearScale, CategoryScale, ArcElement, Tooltip, Legend, Filler);
+ChartJS.register(LineElement, PointElement, LinearScale, CategoryScale, ArcElement, ChartTooltip, Legend, Filler);
 
 const stats   = useStatsStore();
 const invoices = useInvoiceStore();

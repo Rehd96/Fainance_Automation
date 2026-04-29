@@ -31,7 +31,7 @@ const ACCEPTED_MIMES = new Set([
   "image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/tiff",
   "application/pdf",
 ]);
-const MAX_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
+const MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const upload = multer({
   storage,

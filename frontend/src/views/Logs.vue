@@ -29,39 +29,53 @@
       <div class="max-w-7xl mx-auto">
         <div class="flex items-center justify-between mb-4">
           <h2 class="text-xl font-semibold text-slate-100">System Logs</h2>
-          <button class="text-sm text-muted hover:text-slate-300" @click="logout">Sign out</button>
+          <Tooltip tip="Clear your session token and return to the login screen">
+            <button class="text-sm text-muted hover:text-slate-300" @click="logout">Sign out</button>
+          </Tooltip>
         </div>
 
         <!-- Filters -->
         <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
-          <select v-model="filters.level" @change="reload" class="field-input">
-            <option value="">All levels</option>
-            <option value="debug">debug</option>
-            <option value="info">info</option>
-            <option value="warn">warn</option>
-            <option value="error">error</option>
-          </select>
-          <select v-model="filters.source" @change="reload" class="field-input">
-            <option value="">All sources</option>
-            <option value="upload">upload</option>
-            <option value="pipeline">pipeline</option>
-            <option value="transactions">transactions</option>
-            <option value="auth">auth</option>
-            <option value="ws">ws</option>
-            <option value="consumer">consumer</option>
-            <option value="system">system</option>
-          </select>
-          <input v-model="filters.event" @keyup.enter="reload" class="field-input" placeholder="Event prefix…" />
-          <input v-model="filters.q"     @keyup.enter="reload" class="field-input col-span-2" placeholder="Search message / metadata…" />
+          <Tooltip tip="Filter by severity: debug (verbose), info (normal), warn (non-critical issues), error (failures)">
+            <select v-model="filters.level" @change="reload" class="field-input w-full">
+              <option value="">All levels</option>
+              <option value="debug">debug</option>
+              <option value="info">info</option>
+              <option value="warn">warn</option>
+              <option value="error">error</option>
+            </select>
+          </Tooltip>
+          <Tooltip tip="Filter by the system component that generated the log entry">
+            <select v-model="filters.source" @change="reload" class="field-input w-full">
+              <option value="">All sources</option>
+              <option value="upload">upload</option>
+              <option value="pipeline">pipeline</option>
+              <option value="transactions">transactions</option>
+              <option value="auth">auth</option>
+              <option value="ws">ws</option>
+              <option value="consumer">consumer</option>
+              <option value="system">system</option>
+            </select>
+          </Tooltip>
+          <Tooltip tip="Filter by event name prefix — e.g. type 'invoice' to see all invoice-related events. Press Enter to apply.">
+            <input v-model="filters.event" @keyup.enter="reload" class="field-input w-full" placeholder="Event prefix…" />
+          </Tooltip>
+          <Tooltip tip="Full-text search across the message text and JSON metadata. Press Enter to apply.">
+            <input v-model="filters.q" @keyup.enter="reload" class="field-input w-full col-span-2" placeholder="Search message / metadata…" />
+          </Tooltip>
         </div>
 
         <!-- Stats -->
         <div class="text-xs text-muted mb-2 flex items-center gap-3">
           <span>{{ total.toLocaleString() }} matching log{{ total === 1 ? "" : "s" }}</span>
-          <button class="text-indigo-400 hover:text-indigo-300" @click="reload">Refresh</button>
-          <label class="flex items-center gap-1.5">
-            <input v-model="autoRefresh" type="checkbox" class="accent-indigo-500" /> Auto-refresh (5s)
-          </label>
+          <Tooltip tip="Reload the log list from the server now">
+            <button class="text-indigo-400 hover:text-indigo-300" @click="reload">Refresh</button>
+          </Tooltip>
+          <Tooltip tip="Automatically reload logs every 5 seconds — useful for monitoring live activity">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input v-model="autoRefresh" type="checkbox" class="accent-indigo-500" /> Auto-refresh (5s)
+            </label>
+          </Tooltip>
         </div>
 
         <!-- Table -->
@@ -73,7 +87,9 @@
                 <th class="text-left px-3 py-2 w-20">Level</th>
                 <th class="text-left px-3 py-2 w-28">Source</th>
                 <th class="text-left px-3 py-2 w-40">Event</th>
-                <th class="text-left px-3 py-2">Message</th>
+                <Tooltip tip="Click any row to expand its full metadata JSON">
+                  <th class="text-left px-3 py-2 cursor-default">Message ↕</th>
+                </Tooltip>
               </tr>
             </thead>
             <tbody>
@@ -105,11 +121,15 @@
 
         <!-- Pagination -->
         <div class="flex justify-between items-center mt-3 text-sm">
-          <button class="px-3 py-1.5 rounded-lg border border-border hover:bg-border disabled:opacity-40"
-                  :disabled="offset === 0" @click="prevPage">← Prev</button>
+          <Tooltip tip="Go to the previous page of log entries">
+            <button class="px-3 py-1.5 rounded-lg border border-border hover:bg-border disabled:opacity-40"
+                    :disabled="offset === 0" @click="prevPage">← Prev</button>
+          </Tooltip>
           <span class="text-muted text-xs">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} of {{ total }}</span>
-          <button class="px-3 py-1.5 rounded-lg border border-border hover:bg-border disabled:opacity-40"
-                  :disabled="offset + limit >= total" @click="nextPage">Next →</button>
+          <Tooltip tip="Go to the next page of log entries">
+            <button class="px-3 py-1.5 rounded-lg border border-border hover:bg-border disabled:opacity-40"
+                    :disabled="offset + limit >= total" @click="nextPage">Next →</button>
+          </Tooltip>
         </div>
       </div>
     </template>
@@ -119,6 +139,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount, watch } from "vue";
+import Tooltip from "../components/Tooltip.vue";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 const TOKEN_KEY = "fai_logs_token";

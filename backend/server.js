@@ -6,6 +6,7 @@ const cors       = require("cors");
 
 const { startConsumer } = require("./consumer");
 const { getStats, listInvoices, seedTransactions } = require("./redis");
+const { seedInvoices } = require("./seed");
 const logger = require("./logger");
 const { pruneOlderThanDays } = require("./db");
 const { RETENTION_DAYS } = require("./auth");
@@ -77,6 +78,7 @@ io.on("connection", async (socket) => {
 (async () => {
   try {
     await seedTransactions(DEFAULT_TRANSACTIONS);
+    await seedInvoices();
     await startConsumer(io);
 
     // Daily log retention prune
