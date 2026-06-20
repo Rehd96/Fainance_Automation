@@ -36,7 +36,14 @@
     <section class="card">
       <div class="flex items-center justify-between mb-4">
         <p class="text-sm font-medium">Recent Invoices</p>
-        <span class="text-xs text-muted">{{ invoices.list.length }} loaded</span>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-muted">{{ invoices.list.length }} loaded</span>
+          <button
+            class="text-xs px-3 py-1 rounded border border-border hover:bg-surface-2 transition disabled:opacity-50"
+            :disabled="exporting"
+            @click="downloadExport"
+          >{{ exporting ? 'Exporting…' : 'Export Backup' }}</button>
+        </div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left">
@@ -93,7 +100,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, onMounted, watch } from "vue";
+import { computed, reactive, ref, onMounted, watch } from "vue";
 import { Line, Doughnut } from "vue-chartjs";
 import {
   Chart as ChartJS, LineElement, PointElement, LinearScale, CategoryScale,
@@ -184,5 +191,26 @@ const LegendItem = {
     {{ label }}
   </div>`,
 };
+
+const exporting = ref(false);
+async function downloadExport() {
+  exporting.value = true;
+  try {
+    const res = await fetch("/api/export");
+    if (!res.ok) throw new Error("Export failed: " + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fainance-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    exporting.value = false;
+  }
+}
+
 export default { components: { LegendItem } };
 </script>

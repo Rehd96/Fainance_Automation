@@ -52,6 +52,7 @@ app.use("/api/stats",        require("./routes/stats"));
 app.use("/api/upload",       require("./routes/upload"));
 app.use("/api/transactions", require("./routes/transactions"));
 app.use("/api/logs",         require("./routes/logs"));
+app.use("/api/export",       require("./routes/export"));
 app.get("/api/health",       (_req, res) => res.json({ status: "ok" }));
 
 // ── WebSocket ──────────────────────────────────────────────────────────────────
